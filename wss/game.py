@@ -7,6 +7,9 @@ from collections.abc import Callable
 from copy import copy
 from typing import Literal, Optional, Union
 
+from wss.items.offer import Offer
+from wss.items.trade_decision import TradeDecision
+from wss.items.trader import Trader
 from wss.player.move import Move
 from wss.player.player import Player
 from wss.world.difficulty import Difficulty
@@ -14,6 +17,7 @@ from wss.world.game_map import Map
 
 
 TurnAction = Union[Move, Literal["rest"]]
+TradeHandler = Callable[[Player, Trader, int], None]
 
 
 def prompt_action(player: Player) -> TurnAction:
@@ -38,15 +42,81 @@ def prompt_action(player: Player) -> TurnAction:
             return direction
 
 
+RESOURCES = ("gold", "water", "food")
+
+
+def _prompt_amount(message: str) -> int:
+    while True:
+        answer = input(message).strip()
+        if answer.isdigit():
+            return int(answer)
+        print("Enter a whole number (0 for none).")
+
+
+def prompt_trade(player: Player, trader: Trader, turn: int) -> None:
+    """Let a human player negotiate with a trader from the keyboard."""
+    if input("\nThere is a trader here. Trade? [y/N]: ").strip().lower() not in ("y", "yes"):
+        return
+    print(f"You have Gold {player.gold} | Water {player.water} | Food {player.food}")
+    while True:
+        print("What do you want? (0 for none)")
+        request = {f"request_{r}": _prompt_amount(f"  {r}: ") for r in RESOURCES}
+        print("What will you give? (0 for none)")
+        give = {f"give_{r}": _prompt_amount(f"  {r}: ") for r in RESOURCES}
+        try:
+            offer = Offer(**give, **request)
+        except ValueError as error:
+            print(f"  {error}")
+            continue
+        break
+
+    while True:
+        decision, counter = trader.trade(player, offer, turn)
+        if decision == TradeDecision.ACCEPT:
+            print("Trader accepts! "
+                  f"Now Gold {player.gold} | Water {player.water} | Food {player.food}")
+            return
+        if decision != TradeDecision.COUNTER or counter is None:
+            print(f"Trader says: {decision.value}. No trade this turn.")
+            return
+        print("Trader counters: you give "
+              f"{counter.give_gold} gold, {counter.give_water} water, {counter.give_food} food "
+              f"for {counter.request_gold} gold, {counter.request_water} water, "
+              f"{counter.request_food} food.")
+        if input("Accept the counteroffer? [y/N]: ").strip().lower() not in ("y", "yes"):
+            trader.end_negotiation()
+            print("You walk away.")
+            return
+        offer = counter
+
+
 class Game:
     """Own the map and player. A custom action selector can drive an automated game."""
 
     def __init__(self, rng: Optional[random.Random] = None, *,
-                 choose_action: Callable[[Player], TurnAction] = prompt_action) -> None:
+                 choose_action: Callable[[Player], TurnAction] = prompt_action,
+                 trade_with: Optional[TradeHandler] = prompt_trade,
+                 on_turn: Optional[Callable[[Player, TurnAction], None]] = None,
+                 narrate: Optional[Callable[[str], None]] = None) -> None:
+        """
+        Args:
+            rng: Optional random generator, for repeatable maps.
+            choose_action: Picks each turn's action. Defaults to keyboard
+                input; pass brain.make_move to let a Brain play.
+            trade_with: Called at the start of a turn when the player is on
+                a trader. Pass brain.trade for an AI player, or None to skip.
+            on_turn: Optional callback after each completed turn (for display).
+            narrate: Optional function that shows story text, such as
+                wss.ui.text.slow_print. Called with a terrain description
+                at the start and whenever the player enters a new terrain.
+        """
         self.game_map = Map(rng)
         self.start_position: tuple[int, int] = (0, 0)
         self.player: Player | None = None
         self.choose_action = choose_action
+        self.trade_with = trade_with
+        self.on_turn = on_turn
+        self.narrate = narrate
 
     @property
     def turn_number(self) -> int:
@@ -64,10 +134,33 @@ class Game:
             raise RuntimeError("Call Game.setup() before playing.")
         return self.player
 
-    def start(self) -> None:
-        """Play until the player crosses the east edge or can no longer move."""
+    def start(self, max_turns: Optional[int] = None) -> None:
+        """Play until the player crosses the east edge or can no longer move.
+
+        max_turns is a safety limit for automated players.
+        """
+        if self.narrate is not None and self.turn_number == 0:
+            self.narrate(self._current_terrain().describe())
         while not self.is_finished():
+            if max_turns is not None and self.turn_number >= max_turns:
+                return
             self.run_turn()
+
+    def _current_terrain(self):
+        """Return the terrain of the square the player is standing on."""
+        player = self._require_player()
+        return self.game_map.get_square(*player.position).terrain
+
+    def _offer_trades(self, player: Player) -> None:
+        """Give the trade handler a chance with each trader on this square."""
+        if self.trade_with is None:
+            return
+        square = self.game_map.get_square(*player.position)
+        if square is None:
+            return
+        for item in list(square.items):
+            if isinstance(item, Trader):
+                self.trade_with(player, item, player.turn)
 
     def run_turn(self, action: TurnAction | None = None) -> bool:
         """Resolve a move or a rest. Only a completed action advances the clock."""
@@ -75,18 +168,26 @@ class Game:
         if self.is_finished():
             return False
         if action is None:
+            self._offer_trades(player)
             action = self.choose_action(player)
 
         if action == "rest":
             player.rest()
         elif isinstance(action, Move):
+            previous_terrain = type(self._current_terrain())
             # Supply the current turn to item collection; we advance it below.
             if not player.move(action, turn=player.turn):
                 return False
+            terrain = self._current_terrain()
+            # Only describe a biome when the terrain type actually changes.
+            if self.narrate is not None and type(terrain) is not previous_terrain:
+                self.narrate(terrain.describe())
         else:
             raise ValueError("Choose a Move direction or 'rest'.")
 
         player.turn += 1
+        if self.on_turn is not None:
+            self.on_turn(player, action)
         return True
 
     def is_finished(self) -> bool:
