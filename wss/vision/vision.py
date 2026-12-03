@@ -17,8 +17,10 @@ class Vision(ABC):
         """Used to Define the different Vision types available."""
         pass
 
-    #Look through squares within player's vision range
-    #Mark path with least cost
+    """
+    Look through squares within player's vision range
+    Mark path with least cost
+    """
     def easiest_path(self, position: tuple[int, int]) -> Path | None:
         possible_path = []
         for destination in self.visibleSquares(position):
@@ -30,32 +32,109 @@ class Vision(ABC):
             return None
         return min(possible_path, key=lambda path: path.total_cost)
 
+    def closest_food(self, player_x: int, player_y: int) -> Path | None:
+        position = (player_x, player_y)
+        path = Path()
+        visible_squares = self.visibleSquares(position)
+        for square in visible_squares:
+            item_marker = self.game_map._item_marker(square)
+            if item_marker == "f":
+                path.moves.append(square)
+                if path is not None:
+                    return path
+        return None
 
-    #Look through squares within the player's vision range
-    #Mark where the closest food is
-    def closest_food(self, player_x: int, player_y: int):
-        pass
+    def closest_gold(self, player_x: int, player_y: int) -> Path | None:
+        position = (player_x, player_y)
+        path = Path()
+        visible_squares = self.visibleSquares(position)
+        for square in visible_squares:
+                item_marker = self.game_map._item_marker(square)
+                if item_marker == "g":
+                    path.moves.append(square)
+                    if path is not None:
+                        return path
+        return None
 
-    def closest_gold(self, player_x: int, player_y: int):
-        pass
+    def closest_water(self, player_x: int, player_y: int) -> Path | None:
+        position = (player_x, player_y)
+        path = Path()
+        visible_squares = self.visibleSquares(position)
+        for square in visible_squares:
+            item_marker = self.game_map._item_marker(square)
+            if item_marker == "w":
+                path.moves.append(square)
+                if path is not None:
+                    return path
+        return None
 
-    def closest_water(self, player_x: int, player_y: int):
-        pass
+    def closest_trader(self, player_x: int, player_y: int) -> Path | None:
+        position = (player_x, player_y)
+        path = Path()
+        visible_squares = self.visibleSquares(position)
+        for square in visible_squares:
+            item_marker = self.game_map._item_marker(square)
+            if item_marker == "t":
+                path.moves.append(square)
+                if path is not None:
+                    return path
+        return None
 
-    def closest_trader(self, player_x: int, player_y: int):
-        pass
+    def second_closest_food(self, player_x: int, player_y: int) -> Path | None:
+        position = (player_x, player_y)
+        path = Path()
+        visible_squares = self.visibleSquares(position)
+        food_squares = []
+        for square in visible_squares:
+            item_marker = self.game_map._item_marker(square)
+            if item_marker == "f":
+                food_squares.append(square)
+        if len(food_squares) > 1:
+            path.moves.append(food_squares[1])
+            return path
+        return None
 
-    def second_closest_food(self, player_x: int, player_y: int):
-        pass
+    def second_closest_water(self, player_x: int, player_y: int) -> Path | None:
+        position = (player_x, player_y)
+        path = Path()
+        visible_squares = self.visibleSquares(position)
+        water_squares = []
+        for square in visible_squares:
+            item_marker = self.game_map._item_marker(square)
+            if item_marker == "w":
+                water_squares.append(square)
+        if len(water_squares) > 1:
+            path.moves.append(water_squares[1])
+            return path
+        return None
 
-    def second_closest_gold(self, player_x: int, player_y: int):
-        pass
+    def second_closest_gold(self, player_x: int, player_y: int) -> Path | None:
+        position = (player_x, player_y)
+        path = Path()
+        visible_squares = self.visibleSquares(position)
+        gold_squares = []
+        for square in visible_squares:
+            item_marker = self.game_map._item_marker(square)
+            if item_marker == "g":
+                gold_squares.append(square)
+        if len(gold_squares) > 1:
+            path.moves.append(gold_squares[1])
+            return path
+        return None
 
-    def second_closest_water(self, player_x: int, player_y: int):
-        pass
-
-    def second_closest_trader(self, player_x: int, player_y: int):
-        pass
+    def second_closest_trader(self, player_x: int, player_y: int) -> Path | None:
+        position = (player_x, player_y)
+        path = Path()
+        visible_squares = self.visibleSquares(position)
+        trader_squares = []
+        for square in visible_squares:
+            item_marker = self.game_map._item_marker(square)
+            if item_marker == "t":
+                trader_squares.append(square)
+        if len(trader_squares) > 1:
+            path.moves.append(trader_squares[1])
+            return path
+        return None
 
 class Focused(Vision):
     #Look at the squares to the right of the player (NE, E, SE)
