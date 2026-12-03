@@ -131,7 +131,27 @@ class Map:
             ItemType.WATER: WaterBonus,
             ItemType.GOLD: GoldBonus,
         }
-        return bonus_classes[item_type](amount, repeating)
+
+        bonus_class = bonus_classes[item_type]
+        requirement_ranges = settings.bonus_requirement_ranges[item_type]
+
+        required_strength = self._rng.randint(
+            *requirement_ranges["strength"]
+        )
+        required_food = self._rng.randint(
+            *requirement_ranges["food"]
+        )
+        required_water = self._rng.randint(
+            *requirement_ranges["water"]
+        )
+
+        return bonus_class(
+            amount,
+            repeating,
+            required_strength=required_strength,
+            required_food=required_food,
+            required_water=required_water,
+        )
 
     # ------------------------------------------------------------------
     # Display
