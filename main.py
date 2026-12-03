@@ -29,7 +29,7 @@ def prompt_difficulty() -> Difficulty:
 
 
 def main() -> None:
-    """Ask for the map settings, build the game, and show the map."""
+    """Ask for map settings, play the game, and show the outcome."""
     print("=== Wilderness Survival System ===\n")
     width = prompt_int("Map width", MIN_WIDTH, MAX_WIDTH)
     height = prompt_int("Map height", MIN_HEIGHT, MAX_HEIGHT)
@@ -38,10 +38,19 @@ def main() -> None:
     game = Game()
     game.setup(width, height, difficulty)
 
-    print(f"\n{width} x {height} map, {difficulty.value} difficulty:\n")
-    print(game.game_map.render(player_position=game.start_position))
+    print(f"\nCross the {width} x {height} map to reach the east edge.")
+    try:
+        game.start()
+    except (EOFError, KeyboardInterrupt):
+        print("\nGame ended by the player.")
+        return
 
-    # TODO: game.start() once Player, Vision, and Brain are ready.
+    player = game.player
+    print(game.game_map.render(player_position=player.position))
+    if player.has_crossed():
+        print(f"You crossed the map in {game.turn_number} turns!")
+    else:
+        print(f"Stranded after {game.turn_number} turns. No move is affordable, even after resting.")
 
 
 if __name__ == "__main__":
