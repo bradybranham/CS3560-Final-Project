@@ -17,21 +17,29 @@ TurnAction = Union[Move, Literal["rest"]]
 
 
 def prompt_action(player: Player) -> TurnAction:
-    """Show the current map and read a legal move or rest from the keyboard."""
+    """Show the current map and read WASD movement or rest from the keyboard."""
     print(f"\nTurn {player.turn + 1}")
     print(player.game_map.render(player_position=player.position))
     print(f"Strength {player.strength} | Water {player.water} | "
           f"Food {player.food} | Gold {player.gold}")
 
-    directions = {move.name.lower(): move for move in Move}
+    directions = {
+        "w": Move.NORTH,
+        "a": Move.WEST,
+        "s": Move.SOUTH,
+        "d": Move.EAST,
+        "north": Move.NORTH,
+        "west": Move.WEST,
+        "south": Move.SOUTH,
+        "east": Move.EAST,
+    }
     while True:
-        command = input("Move [N/E/S/W] or [R]est: ").strip().lower()
+        command = input("Move [W=up, A=left, S=down, D=right] or [R]est: ").strip().lower()
         if command in ("r", "rest"):
             return "rest"
-        direction = next((move for name, move in directions.items()
-                          if command in (name, name[0])), None)
+        direction = directions.get(command)
         if direction is None:
-            print("Enter N, E, S, W, or R.")
+            print("Enter W (up), A (left), S (down), D (right), or R (rest).")
         elif not player.can_afford(direction):
             print("That move is off the map or costs more than you have.")
         else:
