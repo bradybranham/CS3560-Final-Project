@@ -1,7 +1,6 @@
 """Base class for anything that can sit in a map square.
 
-PLACEHOLDER: minimal version so map generation can run. The teammate who
-owns items should fill in interact() behavior in the subclasses.
+Subclasses: Bonus (FoodBonus, WaterBonus, GoldBonus) and Trader.
 """
 
 from __future__ import annotations

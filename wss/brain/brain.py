@@ -1,20 +1,20 @@
-"""The Brain class: decides what the player does each turn.
+"""The Brain classes: decide what the player does each turn.
 
-The Brain asks its Vision what it can see, then picks one action:
+A Brain has one main method, make_move(player). It looks at the player's
+current levels, asks the player's Vision what is nearby, and returns either
+a Move or "rest". When the player stands on a trader, trade() negotiates.
 
-    1. If food or water is running low, head for the closest visible
-       food or water bonus.
-    2. Otherwise, take the cheapest path toward a visible square to the east.
-    3. If the east step costs more strength than the player has, rest.
-    4. If east is blocked, step north or south to get around it.
-    5. If nothing else works, rest.
+Two strategies are provided:
 
-When the player stands on a trader, Brain.trade() negotiates for whatever
-resource is lowest, paying with gold first.
+    SurvivalBrain   - Keeps food and water topped up, and rests to recover
+                      strength before pushing on.
+    AggressiveBrain - Pushes east as fast as possible and only looks for
+                      supplies when it is nearly out.
 """
 
 from __future__ import annotations
 
+from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Literal, Optional, Union
 
 from wss.items.offer import Offer
@@ -29,63 +29,112 @@ if TYPE_CHECKING:
 
 TurnAction = Union[Move, Literal["rest"]]
 
+# Moves to try, in order, when the planned path is blocked.
+FALLBACK_MOVES = (Move.EAST, Move.NORTH_EAST, Move.SOUTH_EAST,
+                  Move.NORTH, Move.SOUTH,
+                  Move.NORTH_WEST, Move.SOUTH_WEST, Move.WEST)
 
-class Brain:
-    """A simple survival strategy built on top of a Vision.
+
+class Brain(ABC):
+    """Base class for all strategies.
+
+    Subclasses set the thresholds below and implement make_move().
 
     Attributes:
-        vision: What the player can see.
-        low_fraction: A resource below this share of its maximum counts as low.
+        low_fraction: A resource below this share of its maximum counts as
+            low and is worth a detour or a trade.
         max_trade_rounds: How many offers the brain makes before giving up.
+        last_reason: Short explanation of the last decision, for display.
     """
 
-    def __init__(self, vision: Vision, low_fraction: float = 0.5,
-                 max_trade_rounds: int = 5) -> None:
-        self.vision = vision
-        self.low_fraction = low_fraction
-        self.max_trade_rounds = max_trade_rounds
-        self.last_reason = ""  # Short explanation of the last decision, for display
+    low_fraction = 0.5
+    max_trade_rounds = 5
 
-    # ------------------------------------------------------------------
-    # Moving
-    # ------------------------------------------------------------------
+    def __init__(self) -> None:
+        self.last_reason = ""
 
+    @abstractmethod
     def make_move(self, player: Player) -> TurnAction:
-        """Choose this turn's action. Matches Game's choose_action signature."""
-        x, y = player.position
+        """Choose this turn's action: a Move, or "rest" to stay in place."""
 
-        # 1. Go get food or water when it is low (lowest resource first).
+    # ------------------------------------------------------------------
+    # Shared building blocks for subclasses
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _vision(player: Player) -> Vision:
+        if player.vision is None:
+            raise RuntimeError("An AI player needs a Vision.")
+        return player.vision
+
+    def _seek_supplies(self, player: Player, threshold: float) -> Optional[Move]:
+        """If water or food is below threshold, step toward the closest
+        visible source (lowest resource first). Falls back to the second
+        closest source when the closest is not affordable."""
+        vision = self._vision(player)
+        x, y = player.position
         needs = sorted(
-            [("water", player.water / max(player.max_water, 1), self.vision.closest_water),
-             ("food", player.food / max(player.max_food, 1), self.vision.closest_food)],
+            [("water", player.water / max(player.max_water, 1),
+              vision.closest_water, vision.second_closest_water),
+             ("food", player.food / max(player.max_food, 1),
+              vision.closest_food, vision.second_closest_food)],
             key=lambda need: need[1],
         )
-        for name, fraction, find in needs:
-            if fraction < self.low_fraction:
+        for name, fraction, closest, second in needs:
+            if fraction >= threshold:
+                continue
+            for find in (closest, second):
                 step = self._first_step(player, find(x, y))
                 if step is not None:
-                    return self._decide(step, f"low on {name}, heading to {name}")
+                    self.last_reason = f"low on {name}, heading to {name}"
+                    return step
+        return None
 
-        # 2. Head east along the cheapest visible path.
-        east_path = self.vision.easiest_path_east(player.position)
-        step = self._first_step(player, east_path)
+    def _head_east(self, player: Player) -> Optional[Move]:
+        """Step along the cheapest visible path east, if affordable."""
+        step = self._first_step(player, self._vision(player).easiest_path_east(player.position))
         if step is not None:
-            return self._decide(step, "heading east")
+            self.last_reason = "heading east"
+        return step
 
-        # 3. Rest if strength is the only thing stopping an east move.
-        if self._strength_is_the_problem(player, Move.EAST):
-            return self._decide("rest", "resting to regain strength")
-
-        # 4. Go around: try north/south, then any move (west last).
-        for move in (Move.EAST, Move.NORTH, Move.SOUTH, Move.WEST):
+    def _go_around(self, player: Player) -> Optional[Move]:
+        """Take any affordable move, preferring east and avoiding west."""
+        for move in FALLBACK_MOVES:
             if player.can_afford(move):
-                return self._decide(move, "going around")
+                self.last_reason = "going around"
+                return move
+        return None
 
-        # 5. Nothing is affordable.
-        return self._decide("rest", "no affordable move, resting")
+    def _rest(self, reason: str) -> TurnAction:
+        self.last_reason = reason
+        return "rest"
 
-    # Lets a Brain be passed straight to Game(choose_action=brain).
-    __call__ = make_move
+    @staticmethod
+    def _first_step(player: Player, path: Optional[Path]) -> Optional[Move]:
+        """Return the first move of a path if the player can afford it."""
+        if path is None or not path.moves:
+            return None
+        move = path.moves[0]
+        return move if player.can_afford(move) else None
+
+    @staticmethod
+    def _resting_helps(player: Player) -> bool:
+        """True if some east-ish move is blocked only by strength, and the
+        player can afford to rest and still pay that move's water and food."""
+        if player.strength >= player.max_strength:
+            return False
+        rest_water, rest_food = player.rest_costs()
+        x, y = player.position
+        for move in (Move.EAST, Move.NORTH_EAST, Move.SOUTH_EAST):
+            square = player.game_map.get_square(x + move.dx, y + move.dy)
+            if square is None:
+                continue
+            terrain = square.terrain
+            if (player.strength < terrain.movement_cost
+                    and player.water - rest_water >= terrain.water_cost
+                    and player.food - rest_food >= terrain.food_cost):
+                return True
+        return False
 
     # ------------------------------------------------------------------
     # Trading
@@ -133,31 +182,46 @@ class Brain:
             return Offer(give_water=max(1, player.water // 2), **request)
         return None
 
-    # ------------------------------------------------------------------
-    # Helpers
-    # ------------------------------------------------------------------
 
-    def _decide(self, action: TurnAction, reason: str) -> TurnAction:
-        self.last_reason = reason
-        return action
+class SurvivalBrain(Brain):
+    """Plays it safe.
 
-    @staticmethod
-    def _first_step(player: Player, path: Optional[Path]) -> Optional[Move]:
-        """Return the first move of a path if the player can afford it."""
-        if path is None or not path.moves:
-            return None
-        move = path.moves[0]
-        return move if player.can_afford(move) else None
+    1. If food or water is below half, head for the closest visible source.
+    2. Otherwise, take the cheapest visible path east.
+    3. If strength is the only thing stopping an east move, rest.
+    4. If east is blocked, step around it.
+    5. If nothing else works, rest.
+    """
 
-    @staticmethod
-    def _strength_is_the_problem(player: Player, move: Move) -> bool:
-        """True if the move is on the map, water and food cover it, but
-        strength does not (and resting can still raise strength)."""
-        x, y = player.position
-        square = player.game_map.get_square(x + move.dx, y + move.dy)
-        if square is None or player.strength >= player.max_strength:
-            return False
-        terrain = square.terrain
-        return (player.strength < terrain.movement_cost
-                and player.water // 2 >= terrain.water_cost
-                and player.food // 2 >= terrain.food_cost)
+    low_fraction = 0.5
+
+    def make_move(self, player: Player) -> TurnAction:
+        move = self._seek_supplies(player, self.low_fraction) or self._head_east(player)
+        if move is not None:
+            return move
+        if self._resting_helps(player):
+            return self._rest("resting to regain strength")
+        return self._go_around(player) or self._rest("no affordable move, resting")
+
+
+class AggressiveBrain(Brain):
+    """Races east.
+
+    1. Only detours for supplies when food or water is below a quarter.
+    2. Otherwise, take the cheapest visible path east.
+    3. If east is blocked, step around it right away instead of resting.
+    4. Rest only when no move at all is affordable.
+    """
+
+    low_fraction = 0.25
+    max_trade_rounds = 2
+
+    def make_move(self, player: Player) -> TurnAction:
+        move = (self._seek_supplies(player, self.low_fraction)
+                or self._head_east(player)
+                or self._go_around(player))
+        return move if move is not None else self._rest("no affordable move, resting")
+
+
+# Used by main.py to build menus.
+BRAIN_TYPES: list[type[Brain]] = [SurvivalBrain, AggressiveBrain]

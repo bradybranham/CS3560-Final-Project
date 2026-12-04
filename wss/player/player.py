@@ -2,31 +2,54 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Optional
 
 from wss.player.move import Move
 
 if TYPE_CHECKING:
+    from wss.brain.brain import Brain
     from wss.items.item import Item
+    from wss.vision.vision import Vision
     from wss.world.game_map import Map
 
 
 class Player:
-    """A player who spends resources to cross the map."""
+    """A player who spends resources to cross the map.
+
+    Each player has a Vision (what it can see) and a Brain (how it decides).
+    A keyboard player has neither, and the Game asks the user instead.
+
+    Subclasses are player types that differ only in their maximum values,
+    set by DEFAULT_MAXES as (strength, water, food).
+    """
+
+    DEFAULT_MAXES: tuple[int, int, int] = (10, 10, 10)
+    TYPE_NAME = "Balanced"
+    DESCRIPTION = "Balanced strength, water, and food."
 
     def __init__(
         self,
         game_map: Map,
         position: tuple[int, int] = (0, 0),
-        max_strength: int = 10,
-        max_water: int = 10,
-        max_food: int = 10,
+        max_strength: Optional[int] = None,
+        max_water: Optional[int] = None,
+        max_food: Optional[int] = None,
+        *,
+        vision: Optional[Vision] = None,
+        brain: Optional[Brain] = None,
     ) -> None:
         if not game_map.in_bounds(*position):
             raise ValueError("Player position must be on the map.")
 
+        default_strength, default_water, default_food = self.DEFAULT_MAXES
+        max_strength = default_strength if max_strength is None else max_strength
+        max_water = default_water if max_water is None else max_water
+        max_food = default_food if max_food is None else max_food
+
         self.game_map = game_map
         self.position = position
+        self.vision = vision
+        self.brain = brain
 
         self.max_strength = max_strength
         self.max_water = max_water
@@ -101,12 +124,22 @@ class Player:
 
         return True
 
-    def rest(self) -> None:
-        """Recover strength while using half of current food and water."""
+    def rest_costs(self) -> tuple[int, int]:
+        """Return the (water, food) used by resting on the current square.
 
+        Resting uses water and food at half the square's normal rate,
+        rounded up so resting is never completely free.
+        """
+        terrain = self.game_map.get_square(*self.position).terrain
+        return (terrain.water_cost + 1) // 2, (terrain.food_cost + 1) // 2
+
+    def rest(self) -> None:
+        """Stay in place for a turn: regain 2 strength, and use water and
+        food at half the current square's rate."""
+        water_cost, food_cost = self.rest_costs()
         self.strength = min(self.max_strength, self.strength + 2)
-        self.water //= 2
-        self.food //= 2
+        self.water = max(0, self.water - water_cost)
+        self.food = max(0, self.food - food_cost)
 
     def collect(self, items: list[Item], turn: int | None = None) -> int:
         """Collect all usable items."""
@@ -155,3 +188,31 @@ class Player:
             self.can_afford(move)
             for move in Move
         )
+
+
+class Athlete(Player):
+    """Strong legs, but carries less water and food."""
+
+    TYPE_NAME = "Athlete"
+    DEFAULT_MAXES = (14, 8, 8)
+    DESCRIPTION = "High strength, low water and food."
+
+
+class Nomad(Player):
+    """Used to dry country: carries extra water."""
+
+    TYPE_NAME = "Nomad"
+    DEFAULT_MAXES = (8, 14, 8)
+    DESCRIPTION = "High water, low strength and food."
+
+
+class Hunter(Player):
+    """Lives off the land: carries extra food."""
+
+    TYPE_NAME = "Hunter"
+    DEFAULT_MAXES = (8, 8, 14)
+    DESCRIPTION = "High food, low strength and water."
+
+
+# Used by main.py to build menus. Player itself is the balanced type.
+PLAYER_TYPES: list[type[Player]] = [Player, Athlete, Nomad, Hunter]
